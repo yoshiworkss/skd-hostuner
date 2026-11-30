@@ -4,14 +4,13 @@ import { Router } from 'express'
 import { getDb } from '../config/db.js'
 import { ENV } from '../config/env.js'
 import { clearAuthCookie, extractTokenFromRequest, requireAuth, setAuthCookie, signAuthToken } from '../middleware/auth.js'
-import { createRateLimiter } from '../middleware/security.js'
+import { loginLimiter, registerLimiter, resendVerificationLimiter } from '../middleware/rateLimiter.js'
 import { verifyTurnstile } from '../middleware/turnstile.js'
 import { sendVerificationEmail } from '../services/emailService.js'
 import { mapUserRow } from '../utils/dto.js'
 import { appendActivityLog, getIsoDateTime, sendError, sendSuccess } from '../utils/response.js'
 
 const router = Router()
-const authRateLimit = createRateLimiter({ keyPrefix: 'auth' })
 
 function isValidEmail(email) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email || '').trim())
@@ -126,7 +125,7 @@ router.put('/me', requireAuth, (req, res) => {
  * Validates credentials, Turnstile token, account status (ACTIVE vs SUSPENDED),
  * email verification status (RF-02.3 / NF-02.7 / UC-04 EX-02), and roleHint.
  */
-router.post('/login', authRateLimit, verifyTurnstile, (req, res) => {
+router.post('/login', loginLimiter, verifyTurnstile, (req, res) => {
   const { email, password, roleHint } = req.body || {}
   const cleanEmail = String(email || '').trim().toLowerCase()
   const cleanPassword = String(password || '')
@@ -199,7 +198,7 @@ router.post('/login', authRateLimit, verifyTurnstile, (req, res) => {
  * generates a 24h email verification token, and sends a verification email (RF-02.3, NF-02.7, UC-03).
  * Does NOT auto-login until email verification is completed.
  */
-router.post('/register', authRateLimit, verifyTurnstile, async (req, res) => {
+router.post('/register', registerLimiter, verifyTurnstile, async (req, res) => {
   const {
     name,
     email,
@@ -380,7 +379,7 @@ router.post('/verify-email', handleVerifyEmail)
  * POST /api/auth/resend-verification
  * Generates a fresh verification token and resends the verification email.
  */
-router.post('/resend-verification', authRateLimit, async (req, res) => {
+router.post('/resend-verification', resendVerificationLimiter, async (req, res) => {
   const { email, redirectTo } = req.body || {}
   const cleanEmail = String(email || '').trim().toLowerCase()
 
