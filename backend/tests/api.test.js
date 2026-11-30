@@ -19,6 +19,9 @@ async function runAllTests() {
   console.log('  HOSTUNER-25 BACKEND AUTOMATED VERIFICATION SUITE')
   console.log('====================================================================')
 
+  // Izinkan skenario negatif login berulang pada suite regresi penuh (uji brute-force 5x ada di tests/rate-limit.test.js)
+  process.env.RATE_LIMIT_LOGIN_MAX = '60'
+
   // Reset & seed clean database baseline
   runSeed({ reset: true })
   const app = createApp()

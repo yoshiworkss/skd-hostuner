@@ -16,6 +16,7 @@
     "db:reset": "node src/db/seed.js --reset",
     "db:backup": "node scripts/backup-db.js",
     "test": "node tests/api.test.js",
+    "test:rate-limit": "node tests/rate-limit.test.js",
     "test:load": "node tests/load.test.js"
   },
   "dependencies": {
