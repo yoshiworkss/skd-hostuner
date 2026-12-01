@@ -3,6 +3,7 @@ import cors from 'cors'
 import express from 'express'
 import { ENV } from './config/env.js'
 import { csrfOriginGuard, securityHeaders } from './middleware/security.js'
+import { createSecurityLogger } from './middleware/securityLogger.js'
 import adminRoutes from './routes/admin.routes.js'
 import authRoutes from './routes/auth.routes.js'
 import catalogRoutes from './routes/catalog.routes.js'
@@ -12,12 +13,13 @@ import portalRoutes from './routes/portal.routes.js'
 import ticketsRoutes from './routes/tickets.routes.js'
 import { sendError, sendSuccess } from './utils/response.js'
 
-export function createApp() {
+export function createApp({ securityLogPath } = {}) {
   const app = express()
 
   // Hardening (BE-09): remove X-Powered-By Express fingerprint & attach security headers
   app.disable('x-powered-by')
   app.set('trust proxy', 1)
+  app.use(createSecurityLogger(securityLogPath))
   app.use(securityHeaders)
 
   // Explicit CORS whitelist with credentials: true (02_BACKEND_API_AND_DATABASE_CONTRACT.md Section 1.B)
@@ -76,6 +78,9 @@ export function createApp() {
       return sendError(res, 403, err.message)
     }
     const status = err.statusCode || 500
+    if (status >= 500) {
+      res.locals.securityLogMessage = 'Penangan error aplikasi menangkap kesalahan internal.'
+    }
     return sendError(res, status, err.message || 'Terjadi kesalahan internal pada server API Hostuner.')
   })
 
