@@ -1,9 +1,9 @@
-import bcrypt from 'bcryptjs'
 import { Router } from 'express'
 import { getDb } from '../config/db.js'
 import { DEFAULT_DEMO_PASSWORD } from '../db/seedData.js'
 import { requireAdmin, requireAuth } from '../middleware/auth.js'
 import { mapInvoiceRow, mapLogRow, mapProductRow, mapUserRow } from '../utils/dto.js'
+import { hashPassword, validatePasswordStrength } from '../utils/passwordHelper.js'
 import { appendActivityLog, formatIdr, getIsoDateTime, sendError, sendSuccess } from '../utils/response.js'
 
 const router = Router()
@@ -282,6 +282,8 @@ router.post('/users', (req, res) => {
   const cleanRole = role === 'admin' ? 'admin' : 'customer'
   const cleanStatus = status === 'SUSPENDED' ? 'SUSPENDED' : 'ACTIVE'
 
+  const rawInputPassword = password !== undefined ? String(password).trim() : ''
+
   const errors = {}
   if (cleanName.length < 2) {
     errors.name = 'Nama lengkap wajib diisi minimal 2 karakter.'
@@ -291,6 +293,12 @@ router.post('/users', (req, res) => {
   }
   if (cleanPhone.length < 8) {
     errors.phone = 'Nomor telepon minimal 8 digit.'
+  }
+  if (rawInputPassword.length > 0) {
+    const pwCheck = validatePasswordStrength(rawInputPassword)
+    if (!pwCheck.valid) {
+      errors.password = pwCheck.message
+    }
   }
   if (Object.keys(errors).length > 0) {
     return sendError(res, 422, 'Validasi data user gagal.', errors)
@@ -304,8 +312,8 @@ router.post('/users', (req, res) => {
     })
   }
 
-  const rawPass = password && String(password).trim().length >= 6 ? String(password).trim() : DEFAULT_DEMO_PASSWORD
-  const passwordHash = bcrypt.hashSync(rawPass, 10)
+  const rawPass = rawInputPassword.length > 0 ? rawInputPassword : DEFAULT_DEMO_PASSWORD
+  const passwordHash = hashPassword(rawPass)
   const createdAt = getIsoDateTime()
 
   const info = db
@@ -357,6 +365,8 @@ router.put('/users/:id', (req, res) => {
   const cleanRole = role === 'admin' || role === 'customer' ? role : existing.role
   const cleanStatus = status === 'ACTIVE' || status === 'SUSPENDED' ? status : existing.status
 
+  const rawInputPassword = password !== undefined ? String(password).trim() : ''
+
   const errors = {}
   if (cleanName.length < 2) {
     errors.name = 'Nama lengkap wajib diisi minimal 2 karakter.'
@@ -366,6 +376,12 @@ router.put('/users/:id', (req, res) => {
   }
   if (cleanPhone.length < 8) {
     errors.phone = 'Nomor telepon minimal 8 digit.'
+  }
+  if (rawInputPassword.length > 0) {
+    const pwCheck = validatePasswordStrength(rawInputPassword)
+    if (!pwCheck.valid) {
+      errors.password = pwCheck.message
+    }
   }
   if (Object.keys(errors).length > 0) {
     return sendError(res, 422, 'Validasi pembaruan user gagal.', errors)
@@ -381,8 +397,8 @@ router.put('/users/:id', (req, res) => {
   }
 
   const nextPasswordHash =
-    password && String(password).trim().length >= 6
-      ? bcrypt.hashSync(String(password).trim(), 10)
+    rawInputPassword.length > 0
+      ? hashPassword(rawInputPassword)
       : existing.password
 
   db.prepare(

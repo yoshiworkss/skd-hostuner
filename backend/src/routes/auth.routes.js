@@ -1,5 +1,4 @@
 import crypto from 'node:crypto'
-import bcrypt from 'bcryptjs'
 import { Router } from 'express'
 import { getDb } from '../config/db.js'
 import { ENV } from '../config/env.js'
@@ -8,6 +7,7 @@ import { loginLimiter, registerLimiter, resendVerificationLimiter } from '../mid
 import { verifyTurnstile } from '../middleware/turnstile.js'
 import { sendVerificationEmail } from '../services/emailService.js'
 import { mapUserRow } from '../utils/dto.js'
+import { hashPassword, validatePasswordStrength, verifyPassword } from '../utils/passwordHelper.js'
 import { appendActivityLog, getIsoDateTime, sendError, sendSuccess } from '../utils/response.js'
 
 const router = Router()
@@ -82,14 +82,15 @@ router.put('/me', requireAuth, (req, res) => {
     const cleanCurrentPw = String(currentPassword || '')
     if (!cleanCurrentPw) {
       errors.currentPassword = 'Masukkan kata sandi saat ini untuk mengganti kata sandi.'
-    } else if (!bcrypt.compareSync(cleanCurrentPw, req.user.password)) {
+    } else if (!verifyPassword(cleanCurrentPw, req.user.password)) {
       errors.currentPassword = 'Kata sandi saat ini tidak sesuai.'
     }
-    if (cleanNewPw.length < 6) {
-      errors.newPassword = 'Kata sandi baru minimal 6 karakter.'
+    const pwCheck = validatePasswordStrength(cleanNewPw)
+    if (!pwCheck.valid) {
+      errors.newPassword = pwCheck.message
     }
     if (!errors.currentPassword && !errors.newPassword) {
-      nextPasswordHash = bcrypt.hashSync(cleanNewPw, 10)
+      nextPasswordHash = hashPassword(cleanNewPw)
     }
   }
 
@@ -143,7 +144,7 @@ router.post('/login', loginLimiter, verifyTurnstile, (req, res) => {
 
   const db = getDb()
   const userRow = db.prepare(`SELECT * FROM users WHERE LOWER(email) = LOWER(?)`).get(cleanEmail)
-  if (!userRow || !bcrypt.compareSync(cleanPassword, userRow.password)) {
+  if (!userRow || !verifyPassword(cleanPassword, userRow.password)) {
     return sendError(res, 401, 'Email atau password tidak valid.', {
       email: 'Email atau password yang Anda masukkan salah.',
     })
@@ -224,8 +225,9 @@ router.post('/register', registerLimiter, verifyTurnstile, async (req, res) => {
   if (!cleanEmail || !isValidEmail(cleanEmail)) {
     errors.email = 'Format alamat email tidak valid.'
   }
-  if (cleanPassword.length < 6) {
-    errors.password = 'Password wajib diisi minimal 6 karakter.'
+  const pwCheck = validatePasswordStrength(cleanPassword)
+  if (!pwCheck.valid) {
+    errors.password = pwCheck.message
   }
   if (cleanPhone.length < 8) {
     errors.phone = 'Nomor telepon wajib diisi minimal 8 karakter.'
@@ -242,7 +244,7 @@ router.post('/register', registerLimiter, verifyTurnstile, async (req, res) => {
     })
   }
 
-  const passwordHash = bcrypt.hashSync(cleanPassword, 10)
+  const passwordHash = hashPassword(cleanPassword)
   const createdAt = getIsoDateTime()
   const { token: verifyToken, expiresAt } = generateVerificationToken()
 
