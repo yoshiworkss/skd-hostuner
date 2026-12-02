@@ -1,96 +1,61 @@
-import fs from 'node:fs'
-import path from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
-import { closeDb, getDb, resolveDbPath } from '../src/config/db.js'
-import { BACKEND_ROOT } from '../src/config/env.js'
+import { DatabaseSync } from 'node:sqlite';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-/**
- * Daily SQLite Database Backup Script (SRS NF-04.3)
- *
- * Uses SQLite's native atomic `VACUUM INTO` command to create a consistent
- * point-in-time snapshot safely even while WAL mode is active, verifies backup
- * integrity (`PRAGMA integrity_check`), and rotates backups retaining the
- * latest `keep` snapshots (default: 7 daily backups).
- *
- * Suggested VPS cron (daily at 02:00 WIB):
- *   0 2 * * * cd /var/www/hostuner/backend && /usr/bin/npm run db:backup >> logs/backup.log 2>&1
- */
-function parseKeepArg() {
-  const arg = process.argv.find((a) => a.startsWith('--keep='))
-  if (!arg) return 7
-  const parsed = Number(arg.split('=')[1])
-  return Number.isFinite(parsed) && parsed >= 1 ? Math.floor(parsed) : 7
-}
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
-function buildTimestamp() {
-  const now = new Date()
-  const pad = (n) => String(n).padStart(2, '0')
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}_${pad(now.getHours())}-${pad(now.getMinutes())}-${pad(now.getSeconds())}`
-}
+const dbPath = path.resolve(__dirname, '../data/hostuner.sqlite');
+const uploadsPath = path.resolve(__dirname, '../uploads');
+const backupBaseDir = path.resolve(__dirname, '../data/backups');
 
-export function runDatabaseBackup({ keep = parseKeepArg() } = {}) {
-  const sourcePath = resolveDbPath()
-  if (sourcePath === ':memory:' || !fs.existsSync(sourcePath)) {
-    throw new Error(`Database SQLite tidak ditemukan pada path: ${sourcePath}`)
-  }
+function runBackup() {
+  const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const snapshotDir = path.join(backupBaseDir, `snapshot-${timestamp}`);
 
-  const backupDir = path.join(BACKEND_ROOT, 'data', 'backups')
-  if (!fs.existsSync(backupDir)) {
-    fs.mkdirSync(backupDir, { recursive: true })
-  }
+  fs.mkdirSync(snapshotDir, { recursive: true });
+  const backupDbPath = path.join(snapshotDir, 'hostuner.sqlite');
 
-  const fileName = `hostuner-backup-${buildTimestamp()}.sqlite`
-  const destPath = path.join(backupDir, fileName)
-  const escapedDest = destPath.replace(/'/g, "''")
-
-  const db = getDb()
+  // 1. Buka DB, cek integrity, lalu VACUUM INTO
+  const db = new DatabaseSync(dbPath);
   try {
-    db.exec(`VACUUM INTO '${escapedDest}';`)
+    db.exec(`PRAGMA integrity_check`);
+    const safePath = backupDbPath.replace(/'/g, "''");
+    db.exec(`VACUUM INTO '${safePath}'`);
   } finally {
-    closeDb()
+    db.close();
   }
 
-  // Verify the newly created snapshot passes SQLite integrity check
-  const verifyDb = new DatabaseSync(destPath, { readOnly: true })
-  let integrityResult = 'unknown'
-  try {
-    const row = verifyDb.prepare('PRAGMA integrity_check;').get()
-    integrityResult = row ? Object.values(row)[0] : 'unknown'
-  } finally {
-    verifyDb.close()
+  // 2. Verifikasi integrity file backup
+  const backupDb = new DatabaseSync(backupDbPath);
+  const integrity = backupDb.prepare("PRAGMA integrity_check").get();
+  backupDb.close();
+
+  if (integrity.integrity_check !== 'ok') {
+    fs.rmSync(snapshotDir, { recursive: true, force: true });
+    throw new Error('❌ Backup integrity check failed! Snapshot dibatalkan.');
   }
 
-  if (integrityResult !== 'ok') {
-    throw new Error(`Integritas file backup gagal diverifikasi: ${integrityResult}`)
+  // 3. Salin folder uploads (jika ada)
+  let uploadsCount = 0;
+  if (fs.existsSync(uploadsPath)) {
+    const destUploads = path.join(snapshotDir, 'uploads');
+    fs.cpSync(uploadsPath, destUploads, { recursive: true });
+    uploadsCount = fs.readdirSync(destUploads).length;
   }
 
-  // Rotate older backups beyond retention window
-  const existingBackups = fs
-    .readdirSync(backupDir)
-    .filter((f) => f.startsWith('hostuner-backup-') && f.endsWith('.sqlite'))
-    .sort()
-    .reverse()
+  // 4. Buat manifest.json
+  const dbStats = fs.statSync(backupDbPath);
+  const manifest = {
+    timestamp: new Date().toISOString(),
+    dbSizeBytes: dbStats.size,
+    uploadsFileCount: uploadsCount,
+    integrity: 'ok'
+  };
+  fs.writeFileSync(path.join(snapshotDir, 'manifest.json'), JSON.stringify(manifest, null, 2));
 
-  const pruned = []
-  for (const oldFile of existingBackups.slice(keep)) {
-    fs.unlinkSync(path.join(backupDir, oldFile))
-    pruned.push(oldFile)
-  }
-
-  const sizeKb = (fs.statSync(destPath).size / 1024).toFixed(1)
-  console.log(`[db:backup] OK -> ${destPath} (${sizeKb} KB, integrity=${integrityResult}, retained=${Math.min(existingBackups.length, keep)}/${keep})`)
-  if (pruned.length > 0) {
-    console.log(`[db:backup] Rotated ${pruned.length} old backup(s): ${pruned.join(', ')}`)
-  }
-
-  return { destPath, sizeKb: Number(sizeKb), integrity: integrityResult, pruned }
+  console.log(`✅ Backup berhasil dibuat di: ${snapshotDir}`);
 }
 
-if (import.meta.url === `file://${process.argv[1].replace(/\\/g, '/')}` || process.argv[1]?.endsWith('backup-db.js')) {
-  try {
-    runDatabaseBackup()
-  } catch (err) {
-    console.error('[db:backup] FAILED:', err.message)
-    process.exit(1)
-  }
-}
+runBackup();
