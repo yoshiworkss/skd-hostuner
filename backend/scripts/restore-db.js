@@ -13,10 +13,15 @@ const backupBaseDir = path.resolve(__dirname, '../data/backups');
 const args = process.argv.slice(2);
 let snapshotName = args[0];
 
-// Jika tidak ada argumen, ambil yang terbaru
-if (!snapshotName) {
+// Jika tidak ada argumen ATAU memakai flag --latest, ambil snapshot terbaru
+if (!snapshotName || snapshotName === '--latest') {
+  if (!fs.existsSync(backupBaseDir)) {
+    throw new Error('❌ Folder backups belum tersedia.');
+  }
   const dirs = fs.readdirSync(backupBaseDir).filter(f => f.startsWith('snapshot-')).sort().reverse();
-  if (dirs.length === 0) throw new Error('❌ Tidak ada snapshot ditemukan di folder backups.');
+  if (dirs.length === 0) {
+    throw new Error('❌ Tidak ada snapshot ditemukan di folder backups.');
+  }
   snapshotName = dirs[0];
   console.log(`🔄 Mode --latest: Menggunakan snapshot "${snapshotName}"`);
 }
