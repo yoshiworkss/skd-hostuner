@@ -47,9 +47,10 @@ try {
   if (backupDb) {
     try { backupDb.close(); } catch (_) {}
   }
-  // Jika error karena file bukan database SQLite, tangkap dan berikan pesan jelas
+  // Tangkap error jika file bukan database SQLite
   if (err.code === 'ERR_SQLITE_ERROR' || err.message.includes('not a database') || err.message.includes('database disk image is malformed')) {
-    throw new Error(`❌ File backup KORUP / BUKAN database SQLite yang valid! Error: ${err.message}. Proses dibatalkan demi keamanan.`);
+      console.error(`❌ File backup KORUP / BUKAN database SQLite yang valid! Error: ${err.message}. Proses dibatalkan demi keamanan.`);
+      process.exit(1);
   }
   throw err;
 }
