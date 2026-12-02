@@ -18,7 +18,9 @@
     "test": "node tests/api.test.js",
     "test:rate-limit": "node tests/rate-limit.test.js",
     "test:logging": "node tests/logging.test.js",
-    "test:load": "node tests/load.test.js"
+    "test:load": "node tests/load.test.js",
+    "db:restore": "node scripts/restore-db.js",
+    "test:backup": "node tests/backup-restore.test.js"
   },
   "dependencies": {
     "bcryptjs": "^3.0.2",
